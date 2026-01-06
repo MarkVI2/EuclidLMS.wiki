@@ -10,8 +10,8 @@
 
 1. [Overview](#overview)
 2. [Infrastructure Setup](#infrastructure-setup)
-3. [Migration Workflow](#migration-workflow)
-4. [Troubleshooting Playbook](#troubleshooting-playbook)
+3. [Migration Workflow for Moodle](Migration.md)
+4. [Troubleshooting Playbook](Troubleshoot.md)
 5. [Appendix](#appendix)
 
 ---
