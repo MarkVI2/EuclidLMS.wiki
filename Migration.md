@@ -95,6 +95,12 @@ sudo chmod 0755 /path/to/moodledata/
 sudo chown -R mysql:mysql /path/to/MySQL_database_files/
 sudo chmod 0755 /path/to/MySQL_database_files/
 # use ls -la diligently to verify that both the folder and the files within the folders(if any) have the right ownership and permissions
+
+# copy the legacy moodledata and user database into the created folders.
+cp -r /path/to/old/moodledata /path/to/NEW/moodledata
+cp -r /path/to/old/user_database /path/to/NEW/user_database
+
+# NOTE: While copying the data you must stop the running instance of Moodle/Ubuntu to make sure that there is no data corruption performed by Moodle
 ```
 
 3. Once you are done with this, your next steps are to install and create a new
@@ -177,6 +183,10 @@ CMD ["/usr/local/bin/entrypoint.sh"]
 
 <strong>docker-compose.yml:</strong>
 
+> <strong>NOTE:</strong> remember to change the volume directory as necessary.
+> The content before the colon is a location on the server and the content after
+> is the location in the docker container
+
 ```yaml
 services:
   moodle5:
@@ -192,10 +202,11 @@ services:
 
 <strong>entrypoint.sh:</strong>
 
-> <strong>Note</strong>: change `DB_PASSWORD` to your desired DB_PASSWORD. The
-> username is `moodleuser`.
+> <strong>Note</strong>: change `DB_PASSWORD` to your desired DB_PASSWORD,
+> `$CFG->wwwroot` to the website url, and any other configuration you deem
+> necessary. The username is `moodleuser`.
 
-```bash
+```sh
 #!/bin/bash
 set -e
 
@@ -261,6 +272,8 @@ global \$CFG;
 \$CFG->wwwroot   = 'http://localhost:8082';
 \$CFG->dataroot  = '/var/www/moodledata';
 \$CFG->admin     = 'admin';
+// comment the below line if you are not serving on a TLS/SSL encrypted domain
+\$CFG->sslproxy = 1;
 
 \$CFG->directorypermissions = 0777;
 
@@ -280,3 +293,162 @@ chown -R www-data:www-data /var/www/moodledata
 echo "[System] Starting Apache..."
 service apache2 start && tail -f /var/log/apache2/access.log
 ```
+
+> <strong>NOTE:</strong> It is absolutely important that you <strong>DO
+> NOT</strong> try to access the new-ly installed Moodle using the web
+> interface.
+
+After creating the above files,
+
+```bash
+docker compose up -d --build moodle5
+docker logs -f moodle_new
+# press ctrl+c to exit out of the logs
+
+docker exec moodle_new php /var/www/moodle/admin/cli/upgrade.php --non-interactive --allow-unstable
+```
+
+Yay! Now we have completed the increamental upgrade that was required for us to
+bump the version.
+
+> In the case of any failures, you must clean the mounted volumes/directories
+> that have been created using `rm -rf` and copy over the data once again
+> (because the data gets corrupted by moodle).
+
+> In case of database not starting up, you can try spawning a shell within the
+> container and then running the following commands (given that we keep on using
+> MariaDB):
+
+```bash
+mariadb-upgrade -u root -p
+or
+mariadb-upgrade -u moodleuser -p
+
+<enter password when prompted>
+```
+
+Once you are done running that and the `upgrade.php` scripts shows a success
+message that reads:
+
+```plaintext
+Command line upgrade from 4.1.22+ (Build: 20251212) (2022112822.01) to 4.5.8+ (Build: 20251219) (2024100708.02) completed successfully.
+```
+
+or similar, update the `Dockerfile` to the one below (you can save the previous
+Dockerfile as `Dockerfile.bak`):
+
+```plaintext
+FROM ubuntu:latest
+
+# 1. System Setup (Non-interactive, Timezone Fix)
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=UTC
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+# 2. Install Dependencies (Apache, MariaDB, PHP 8.3)
+RUN apt-get update && apt-get install -y \
+    apache2 \
+    mariadb-server \
+    mariadb-client \
+    libapache2-mod-php8.3 \
+    php8.3 \
+    php8.3-fpm \
+    php8.3-mysql \
+    php8.3-gd \
+    php8.3-curl \
+    php8.3-xml \
+    php8.3-mbstring \
+    php8.3-zip \
+    php8.3-soap \
+    php8.3-intl \
+    php8.3-bcmath \
+    git \
+    unzip \
+    curl \
+    supervisor \
+    && rm -rf /var/lib/apt/lists/*
+
+# 3. Install Composer
+RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+
+# 4. FIX: Set max_input_vars to 5000 in PHP Config (Prevents the install error)
+RUN sed -i 's/;max_input_vars = 1000/max_input_vars = 5000/' /etc/php/8.3/apache2/php.ini
+RUN sed -i 's/;max_input_vars = 1000/max_input_vars = 5000/' /etc/php/8.3/cli/php.ini
+
+# 5. Apache Configuration (Secure Public Folder for Moodle 5.1)
+RUN sed -i 's|/var/www/html|/var/www/moodle/public|g' /etc/apache2/sites-available/000-default.conf
+RUN a2enmod rewrite
+
+# 6. Install Moodle Code
+WORKDIR /var/www
+RUN rm -rf html
+RUN git clone -b MOODLE_501_STABLE git://git.moodle.org/moodle.git moodle
+
+# 7. Run Composer (Required for Moodle 5.1)
+WORKDIR /var/www/moodle
+RUN composer install --no-dev --optimize-autoloader
+
+# 8. Permissions Setup
+# Code is owned by ROOT (Secure), Data is owned by WWW-DATA
+RUN chown -R root:root /var/www/moodle
+RUN chmod -R 755 /var/www/moodle
+RUN mkdir -p /var/www/moodledata && chown -R www-data:www-data /var/www/moodledata
+
+# 9. Setup DB Socket Directory (Prevents "Can't connect to socket" errors)
+RUN mkdir -p /var/run/mysqld && chown -R mysql:mysql /var/run/mysqld
+
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+EXPOSE 80
+CMD ["/usr/local/bin/entrypoint.sh"]
+```
+
+The only changes that are actually made to the dockerfile are the
+`moodle version` you are installing and the `directories` you are installing it
+in.
+
+Next, you must run the following commands as is:
+
+```bash
+docker compose up -d --build moodle5
+docker logs -f moodle_new
+# press ctrl+c to exit out of the logs
+
+docker exec moodle_new php /var/www/moodle/admin/cli/upgrade.php --non-interactive --allow-unstable
+```
+
+This way you will finally upgrade to a newer version and will be greeted with
+the following message:
+
+```plaintext
+Command line upgrade from 4.5.8+ (Build: 20251219) (2024100708.02) to 5.1.1+ (Build: 20251219) (2025100601.03) completed successfully.
+```
+
+> In the case where `upgrade.php` is inaccessible due to some reason, you can
+> try spawning a shell within the docker container and then running the script
+> with the following options like so:
+>
+> ```bash
+> docker exec -it moodle_new /bin/bash
+> php admin/cli/upgrade.php --non-interactive --allow-unstable
+> ```
+
+Hopefully you copied the moodledata and the user_database before updating the
+Dockerfile. In the case you did not, you must perform all of the above steps
+once again in the correct order and make sure you read every content provided in
+the guide.
+
+4. Now since we are done with the upgrade and we have the latest Moodle running
+   on the latest Ubuntu (it may be a good idea to run `apt update` within the
+   container), we will now reroute Caddy to serve this application to the world!
+
+   To do so you simply must navigate to your `Caddyfile` on the server and make
+   the following changes:
+
+   ```bash
+   vim /etc/caddy/Caddyfile
+
+   #change to be made
+   reverse-proxy 12346 # or the port that you are serving the Moodle instance on
+   ```
