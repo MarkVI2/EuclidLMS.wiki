@@ -1,6 +1,6 @@
 # Euclid LMS (Mahindra University's Moodle Derivative)
 
-**Version:** 0.2  
+**Version:** 0.5  
 **Last Updated:** January 6, 2026  
 **Maintained By:** Atharv Ashish Garg (SE23UCSE223)
 
