@@ -11,9 +11,9 @@ You can easily navigate between each guides using the following:
 
 Congratulations! We have finally decided to bump up the Moodle version.
 
-> Note: The following guide is made in the case where you have to also upgrade
-> your Ubuntu version, if for some reason the current ubuntu version fails to
-> support the php version. In all other cases, the
+> Note: The following guide is made in the case where you have to upgrade your
+> Ubuntu version AND your Moodle version, if for some reason the current ubuntu
+> version fails to support the php version. In all other cases, the
 > [documentation provided by moodle](https://docs.moodle.org/501/en/Upgrading)
 > must be referred (URL: https://docs.moodle.org/501/en/Upgrading; make sure to
 > refer to the current version).
@@ -94,13 +94,17 @@ sudo chown -R www-data:www-data /path/to/moodledata/
 sudo chmod 0755 /path/to/moodledata/
 sudo chown -R mysql:mysql /path/to/MySQL_database_files/
 sudo chmod 0755 /path/to/MySQL_database_files/
-# use ls -la diligently to verify that both the folder and the files within the folders(if any) have the right ownership and permissions
+# use ls -la diligently to verify that both the folder
+# and the files within the folders(if any) have the right ownership and permissions
 
 # copy the legacy moodledata and user database into the created folders.
 cp -r /path/to/old/moodledata /path/to/NEW/moodledata
 cp -r /path/to/old/user_database /path/to/NEW/user_database
 
-# NOTE: While copying the data you must stop the running instance of Moodle/Ubuntu to make sure that there is no data corruption performed by Moodle
+# NOTE: While copying the data you must stop the
+# running instance of Moodle to make sure that there is
+# no data corruption performed by Moodle.
+# After the copy also ensure that the ownerships and permissions hold
 ```
 
 3. Once you are done with this, your next steps are to install and create a new
@@ -185,7 +189,8 @@ CMD ["/usr/local/bin/entrypoint.sh"]
 
 > <strong>NOTE:</strong> remember to change the volume directory as necessary.
 > The content before the colon is a location on the server and the content after
-> is the location in the docker container
+> is the location in the docker container. Also take a note of the port you want
+> new moodle to serve on.
 
 ```yaml
 services:
@@ -203,8 +208,8 @@ services:
 <strong>entrypoint.sh:</strong>
 
 > <strong>Note</strong>: change `DB_PASSWORD` to your desired DB_PASSWORD,
-> `$CFG->wwwroot` to the website url, and any other configuration you deem
-> necessary. The username is `moodleuser`.
+> `$CFG->wwwroot` mentions the website url, and any other configuration you deem
+> necessary. The database username is `moodleuser` (change this if necessary).
 
 ```sh
 #!/bin/bash
@@ -269,7 +274,7 @@ global \$CFG;
   'dbcollation' => 'utf8mb4_unicode_ci',
 );
 
-\$CFG->wwwroot   = 'http://localhost:8082';
+\$CFG->wwwroot   = 'https://euclid-mu.in';
 \$CFG->dataroot  = '/var/www/moodledata';
 \$CFG->admin     = 'admin';
 // comment the below line if you are not serving on a TLS/SSL encrypted domain
@@ -452,3 +457,25 @@ the guide.
    #change to be made
    reverse-proxy 12346 # or the port that you are serving the Moodle instance on
    ```
+
+5. As part of the cleanup process, it is a good idea to purge the cache like so:
+
+```bash
+docker exec moodle_new php /var/www/moodle/public/admin/cli/purge_caches.php
+```
+
+### Cleanup
+
+Once you are confident that everything works, you can cleanup the old docker
+container like so:
+
+```bash
+docker container stop old_container_id
+docker container rm old_container_id
+
+docker images
+docker images rm old_images
+
+# removes all networks that are not attached to any containers
+docker network prune -f
+```
