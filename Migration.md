@@ -479,3 +479,7 @@ docker images rm old_images
 # removes all networks that are not attached to any containers
 docker network prune -f
 ```
+
+---
+
+## Some other fancy tech
